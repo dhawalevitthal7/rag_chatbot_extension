@@ -2,63 +2,36 @@ const API_BASE = "https://webcrawler-h6ag.onrender.com";
 let collectionName = null;
 let recognition = null;
 
-// 1. SPEECH ENGINE INITIALIZATION
+// Speech Setup
 if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   recognition = new SpeechRecognition();
-  recognition.continuous = false; 
-  recognition.interimResults = true; 
+  recognition.continuous = false;
+  recognition.interimResults = true;
   recognition.lang = 'en-US'; 
 
-  recognition.onstart = () => {
-    document.getElementById("micBtn").classList.add("listening");
-    setStatus("LISTENING...", true);
-  };
-
-  recognition.onresult = (event) => {
-    let transcript = "";
-    for (let i = event.resultIndex; i < event.results.length; ++i) {
-      transcript += event.results[i][0].transcript;
-    }
-    document.getElementById("questionInput").value = transcript;
-  };
-
-  recognition.onend = () => {
-    document.getElementById("micBtn").classList.remove("listening");
-    setStatus("SYSTEM OPTIMAL", false);
-  };
-
-  recognition.onerror = (e) => {
-    console.error("Speech Logic Error:", e.error);
-    document.getElementById("micBtn").classList.remove("listening");
-  };
+  recognition.onstart = () => { document.getElementById("micBtn").classList.add("listening"); setStatus("LISTENING...", true); };
+  recognition.onresult = (e) => { document.getElementById("questionInput").value = e.results[0][0].transcript; };
+  recognition.onend = () => { document.getElementById("micBtn").classList.remove("listening"); setStatus("SYSTEM OPTIMAL", false); };
 }
 
-// 2. AUTO-SYNC WITH ACTIVE TAB
 async function syncTabUrl() {
-  const urlInput = document.getElementById("urlInput");
-  const targetDisplay = document.getElementById("targetDisplay");
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.url && tab.url.startsWith("http")) {
-    urlInput.value = tab.url;
-    targetDisplay.innerText = `TARGET: ${new URL(tab.url).hostname}`;
+    document.getElementById("urlInput").value = tab.url;
   }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
   syncTabUrl();
-  
-  // Microphone Trigger
-  document.getElementById("micBtn").addEventListener("click", () => {
-    if (!recognition) return alert("Speech Recognition not supported in this browser.");
-    recognition.start();
-  });
+  document.getElementById("micBtn").addEventListener("click", () => recognition?.start());
 });
 
-chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) syncTabUrl(); });
-chrome.tabs.onActivated.addListener(syncTabUrl);
+function fillAndSend(text) {
+  document.getElementById("questionInput").value = text;
+  handleChat();
+}
 
-// 3. INDEXING LOGIC
 document.getElementById("indexBtn").addEventListener("click", async () => {
   const btn = document.getElementById("indexBtn");
   const overlay = document.getElementById("indexingOverlay");
@@ -76,17 +49,27 @@ document.getElementById("indexBtn").addEventListener("click", async () => {
     });
     const data = await res.json();
     collectionName = data.collection_name;
-    
+
+    // Render Suggested Questions
+    const sugBox = document.getElementById('suggestedQuestions');
+    sugBox.innerHTML = "";
+    if (data.suggested_questions && data.suggested_questions.length > 0) {
+      sugBox.style.display = "flex";
+      data.suggested_questions.forEach(q => {
+        const chip = document.createElement('div');
+        chip.className = 'chip';
+        chip.innerText = q;
+        chip.onclick = () => fillAndSend(q);
+        sugBox.appendChild(chip);
+      });
+    }
+
     overlay.style.display = "none";
-    addMessage("assistant", `Neural Mapping Complete. Node: ${collectionName}`, []);
+    addMessage("assistant", `Neural Mapping Complete. Node: ${collectionName}`);
     setStatus("OPTIMAL", false);
-  } catch (err) {
-    overlay.style.display = "none";
-    addMessage("assistant", "CRITICAL ERROR: Mapping failed.", []);
-  } finally { btn.disabled = false; }
+  } catch (err) { overlay.style.display = "none"; } finally { btn.disabled = false; }
 });
 
-// 4. CHAT LOGIC
 document.getElementById("sendBtn").addEventListener("click", handleChat);
 document.getElementById("questionInput").addEventListener("keypress", (e) => e.key === 'Enter' && handleChat());
 
@@ -98,12 +81,6 @@ async function handleChat() {
   addMessage("user", question);
   input.value = "";
 
-  const typingDiv = document.createElement("div");
-  typingDiv.className = "msg ai";
-  typingDiv.innerText = "ANALYZING...";
-  document.getElementById("chatBox").appendChild(typingDiv);
-  document.getElementById("chatBox").scrollTop = document.getElementById("chatBox").scrollHeight;
-
   try {
     const res = await fetch(`${API_BASE}/chat`, {
       method: "POST",
@@ -111,34 +88,15 @@ async function handleChat() {
       body: JSON.stringify({ question, collection_name: collectionName })
     });
     const data = await res.json();
-    typingDiv.remove();
     addMessage("assistant", data.answer, data.sources || []);
-  } catch (err) { typingDiv.innerText = "CONNECTION_LOST"; }
+  } catch (err) { addMessage("assistant", "CONNECTION_ERROR"); }
 }
 
 function addMessage(role, content, sources = []) {
   const box = document.getElementById("chatBox");
   const msgDiv = document.createElement("div");
   msgDiv.className = `msg ${role === 'user' ? 'user' : 'ai'}`;
-  
-  const textDiv = document.createElement("div");
-  textDiv.innerText = content;
-  msgDiv.appendChild(textDiv);
-
-  if (role === 'assistant' && sources.length > 0) {
-    const srcContainer = document.createElement("div");
-    srcContainer.className = "sources-container";
-    srcContainer.innerHTML = `<span class="sources-label">Verified Sources</span>`;
-    sources.forEach(src => {
-      const a = document.createElement("a");
-      a.className = "source-pill";
-      a.href = src;
-      a.target = "_blank";
-      a.innerText = new URL(src).hostname.replace('www.', '');
-      srcContainer.appendChild(a);
-    });
-    msgDiv.appendChild(srcContainer);
-  }
+  msgDiv.innerText = content;
   box.appendChild(msgDiv);
   box.scrollTop = box.scrollHeight;
 }
